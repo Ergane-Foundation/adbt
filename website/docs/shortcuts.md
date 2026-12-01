@@ -67,14 +67,19 @@ sidebar_position: 4
 | `r`         | Refresh      |
 
 ## Logcat
-| Key     | Action                     |
-| ------- | -------------------------- |
-| `s`     | Start / stop streaming     |
-| `c`     | Clear buffer               |
-| `←` `→` | Cycle log level filter     |
-| `p`     | Filter by package or PID   |
-| `/`     | Search                     |
-| `w`     | Save buffer to a file      |
+| Key     | Action                                       |
+| ------- | -------------------------------------------- |
+| `s`     | Start / stop streaming                       |
+| `c`     | Clear buffer                                 |
+| `←` `→` | Cycle log level filter                       |
+| `p`     | Filter by package or PID                     |
+| `/`     | Search                                       |
+| `Ctrl+R` | Toggle plain-text / regex search mode       |
+| `w`     | Save buffer to a file                        |
+
+> In regex mode the query is compiled with Go's `regexp` package. An invalid
+> pattern shows an `invalid regex` marker next to the search box and leaves
+> the visible lines untouched until the pattern is fixed.
 
 ## Device Info
 | Key | Action               |
