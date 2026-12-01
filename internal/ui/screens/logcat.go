@@ -1,6 +1,7 @@
 package screens
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -120,6 +121,13 @@ func (l *Logcat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		if l.search.Active {
+			// Ctrl+R toggles regex mode while keeping the active query intact.
+			// It is handled here rather than inside SearchState.HandleKey so
+			// the toggle only affects the log viewer that knows how to apply it.
+			if msg.String() == "ctrl+r" {
+				l.search.ToggleRegex()
+				return l, consumeKeyCmd()
+			}
 			l.search.HandleKey(msg)
 			return l, consumeKeyCmd()
 		}
@@ -222,7 +230,16 @@ func (l *Logcat) View() string {
 	for _, line := range filtered {
 		styled := colorLogLine(line)
 		if l.search.Query != "" {
-			styled = highlightSearch(styled, l.search.Query)
+			if l.search.UseRegex {
+				// Highlighting rides on the most recently compiled regex, so
+				// an in-progress invalid pattern keeps the previous highlights
+				// instead of wiping them out.
+				if re := l.search.CompiledRegex(); re != nil {
+					styled = highlightRegex(styled, re)
+				}
+			} else {
+				styled = highlightSearch(styled, l.search.Query)
+			}
 		}
 		body.WriteString(truncStyle.Render(styled) + "\n")
 	}
@@ -254,10 +271,18 @@ func (l *Logcat) View() string {
 
 	if l.search.Active {
 		statusLine.WriteString("  ")
+		statusLine.WriteString(components.StatusMuted.Render("["+l.search.ModeLabel()+"] "))
 		statusLine.WriteString(components.HelpKeyStyle.Render("search: ") + l.search.Query + "▌")
+		if l.search.Error != "" {
+			statusLine.WriteString(" " + components.ErrorStyle.Render("invalid regex"))
+		}
 	} else if l.search.Query != "" {
 		statusLine.WriteString("  ")
+		statusLine.WriteString(components.StatusMuted.Render("["+l.search.ModeLabel()+"] "))
 		statusLine.WriteString(components.StatusMuted.Render("search: \"" + l.search.Query + "\""))
+		if l.search.Error != "" {
+			statusLine.WriteString(" " + components.ErrorStyle.Render("invalid regex"))
+		}
 	}
 
 	if l.pidFilter != "" {
@@ -277,6 +302,7 @@ func (l *Logcat) View() string {
 			[2]string{"←/→", "level"},
 			[2]string{"p", "pid filter"},
 			[2]string{"/", "search"},
+			[2]string{"ctrl+r", "regex"},
 			[2]string{"w", "save"},
 			[2]string{"esc", "back"},
 		),
@@ -298,7 +324,11 @@ func (l *Logcat) View() string {
 
 func (l *Logcat) filteredLines() []string {
 	minLevel := logLevels[l.filterLevel]
-	if minLevel == "" && l.search.Query == "" {
+	// Filtering rides on the most recently compiled regex, so an invalid
+	// pattern does not clear or expand the visible result set; the user
+	// just sees the "invalid regex" marker while they fix the typo.
+	searchActive := l.search.Query != ""
+	if minLevel == "" && !searchActive {
 		return l.lines
 	}
 
@@ -307,10 +337,7 @@ func (l *Logcat) filteredLines() []string {
 		if minLevel != "" && !lineMatchesLevel(line, minLevel) {
 			continue
 		}
-		if l.search.Query != "" && !strings.Contains(
-			strings.ToLower(line),
-			strings.ToLower(l.search.Query),
-		) {
+		if searchActive && !l.search.MatchesLine(line) {
 			continue
 		}
 		result = append(result, line)
@@ -413,4 +440,31 @@ func highlightSearch(line, term string) string {
 	after := line[idx+len(term):]
 
 	return before + components.WarningStyle.Render(match) + after
+}
+
+// highlightRegex wraps every regex match in the warning style, mirroring
+// highlightSearch for regex mode. Empty and overlapping matches are skipped
+// so they cannot insert stray ANSI codes that would shift column alignment.
+func highlightRegex(line string, re *regexp.Regexp) string {
+	if re == nil {
+		return line
+	}
+	matches := re.FindAllStringIndex(line, -1)
+	if len(matches) == 0 {
+		return line
+	}
+
+	var b strings.Builder
+	prev := 0
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start == end || start < prev {
+			continue
+		}
+		b.WriteString(line[prev:start])
+		b.WriteString(components.WarningStyle.Render(line[start:end]))
+		prev = end
+	}
+	b.WriteString(line[prev:])
+	return b.String()
 }
